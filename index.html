@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Fuel log</title>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{--bg:#eef2f0;--card:#fff;--ink:#14261f;--mute:#5d7068;--go:#1f6f50;--line:#d3ddd8;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#101c17;--card:#182a23;--ink:#eaf3ee;--mute:#9bb0a6;--go:#5ccf9c;--line:#2c4339}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:480px;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif;padding:calc(12px + env(safe-area-inset-top)) 14px 90px}
+h1{font-size:52px;margin:0;letter-spacing:-2px}h2{font-size:17px;margin:20px 0 6px}
+small,.mute{color:var(--mute)}
+section{background:var(--card);border-radius:14px;padding:12px;margin-top:12px}
+input,select,button{font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);width:100%;min-width:0;margin-top:8px}
+button{background:var(--go);color:var(--bg);border:0;font-weight:600}
+button.q{width:auto;background:none;color:var(--go);padding:8px}
+.row{display:flex;gap:8px;align-items:center}.row>button{width:auto;flex:none}#nut{align-items:flex-end}
+.bar{height:9px;background:var(--line);border-radius:5px;overflow:hidden;margin:3px 0 10px}.bar i{display:block;height:100%;background:var(--go)}
+.item{display:flex;align-items:center;border-bottom:1px solid var(--line);padding:6px 0;gap:4px}.item span{flex:1;min-width:0}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:0 8px env(safe-area-inset-bottom)}
+nav button{background:none;color:var(--mute);margin:0;padding:16px 4px}nav button.on{color:var(--go)}
+label{font-size:13px;color:var(--mute);flex:1;min-width:0;display:block;margin-top:8px}
+svg{width:100%;height:110px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="today">
+<div class="row" style="justify-content:space-between"><button class="q" id="prev">‹ Back</button><b id="date"></b><button class="q" id="next">Next ›</button></div>
+<h1 id="kcal"></h1><div class="mute" id="left"></div>
+<section id="macros"></section>
+<section><div class="row"><span style="flex:1" id="water"></span><button id="wm">−8 oz</button><button id="wp">+8 oz</button></div></section>
+<div id="meals"></div>
+<button id="copy" class="q">Copy previous day’s food</button>
+</main>
+
+<main id="add" hidden>
+<button id="scan">Scan barcode</button><div id="reader"></div>
+<div class="row"><input id="query" placeholder="Search food or barcode number" enterkeyhint="search"><button id="go">Search</button></div>
+<div class="mute" id="msg" role="status"></div>
+<section id="form">
+<input id="name" placeholder="Food name" aria-label="Food name">
+<div class="row" id="nut"></div>
+<div class="row" id="nut2"></div>
+<div class="row"><label>Grams eaten<input id="g" type="number" inputmode="decimal" value="100"></label><label>Meal<select id="meal"><option>Breakfast<option>Lunch<option>Dinner<option>Snacks</select></label></div>
+<div class="mute" id="preview"></div>
+<button id="log">Add to log</button><button id="fav" class="q">Save as favorite</button>
+</section>
+<div id="results"></div>
+<h2>Favorites</h2><div id="favs"></div>
+<h2>Recent</h2><div id="recent"></div>
+</main>
+
+<main id="trends" hidden>
+<h2>Calories, last 7 days</h2><section id="week"></section>
+<h2>Weight</h2>
+<div class="row"><input id="w" type="number" inputmode="decimal" placeholder="Weight today (lb)"><button id="saveW">Save</button></div>
+<section id="chart"></section><div id="weights"></div>
+</main>
+
+<main id="goals" hidden>
+<h2>Daily goals</h2><div id="goalbox"></div>
+<h2>USDA key (optional)</h2>
+<input id="key" placeholder="Paste a free api.data.gov key">
+<div class="mute">The built-in demo key runs out quickly. A free key fixes that.</div>
+<h2>Backup</h2>
+<button id="exp">Download backup</button>
+<label>Restore from backup<input id="imp" type="file" accept=".json"></label>
+<p class="mute">Search uses USDA FoodData Central. Barcodes use Open Food Facts, which is crowd-sourced, so check labels.</p>
+</main>
+<nav></nav>
+
+<script>
+const $=id=>document.getElementById(id),N=['k','p','c','f','fi','su'],L=['Calories','Protein','Carbs','Fat','Fiber','Sugar'],MEALS=['Breakfast','Lunch','Dinner','Snacks'];
+let S={};try{S=JSON.parse(localStorage.getItem('fuel'))||{}}catch(e){}
+const norm=()=>{S={days:{},weights:{},water:{},favs:[],recent:[],key:'',...S};S.goals={k:'',p:'',c:'',f:'',...S.goals}};norm();
+const iso=d=>d.toLocaleDateString('en-CA'),today=()=>iso(new Date());
+let day=today(),editing=null;
+const shift=(d,n)=>{const x=new Date(d+'T12:00');x.setDate(x.getDate()+n);return iso(x)};
+const sum=a=>a.reduce((t,x)=>(N.forEach(m=>t[m]+=x[m]||0),t),{k:0,p:0,c:0,f:0,fi:0,su:0});
+const R=Math.round;
+function save(){try{localStorage.setItem('fuel',JSON.stringify(S))}catch(e){alert('Couldn’t save on this device.')}render()}
+function el(tag,text,parent,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;parent.append(e);return e}
+function row(box,text,...acts){const d=el('div','',box,'item');el('span',text,d);acts.forEach(([t,fn])=>el('button',t,d,'q').onclick=fn)}
+function tab(id){stop();['today','add','trends','goals'].forEach(t=>$(t).hidden=t!==id);document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.t===id?'on':'');scrollTo(0,0)}
+['today','add','trends','goals'].forEach(t=>{const b=el('button',{today:'Today',add:'Add food',trends:'Trends',goals:'Goals'}[t],document.querySelector('nav'));b.dataset.t=t;b.onclick=()=>tab(t)});
+N.forEach((m,i)=>{const l=el('label',L[i]+(i?' g':'')+' /100g',$(i<4?'nut':'nut2'));const x=el('input','',l);x.id=m;x.type='number';x.inputMode='decimal';x.oninput=preview});
+['k','p','c','f'].forEach((m,i)=>{const l=el('label',L[i]+(i?' (g)':''),$('goalbox'));const x=el('input','',l);x.type='number';x.value=S.goals[m];x.onchange=()=>{S.goals[m]=x.value;save()}});
+
+function form(){const per={};N.forEach(m=>per[m]=+$(m).value||0);return{n:$('name').value.trim(),g:+$('g').value,per}}
+function fill(food){$('name').value=food.n;N.forEach(m=>$(m).value=food.per[m]??'');$('g').value=food.g||100;preview();$('form').scrollIntoView()}
+function preview(){const x=form(),s=x.g/100;$('preview').textContent=`This serving: ${R(x.per.k*s)} cal, ${R(x.per.p*s)}g protein, ${R(x.per.c*s)}g carbs, ${R(x.per.f*s)}g fat`}
+$('g').oninput=preview;
+function edit(x){editing={d:day,x};const per=x.per||Object.fromEntries(N.map(m=>[m,(x[m]||0)*100/x.g]));tab('add');fill({n:x.n,g:x.g,per});$('meal').value=x.meal||'Snacks';$('log').textContent='Save changes'}
+$('log').onclick=()=>{
+  const x=form();if(!x.n||!(x.g>0)||$('k').value===''){$('msg').textContent='Add a name, calories and grams first.';return}
+  const item={n:x.n,g:x.g,per:x.per,meal:$('meal').value};N.forEach(m=>item[m]=x.per[m]*x.g/100);
+  if(editing){const a=S.days[editing.d],i=a.indexOf(editing.x);a[i]=item;editing=null}else(S.days[day]??=[]).push(item);
+  S.recent=[x,...S.recent.filter(r=>r.n!==x.n)].slice(0,12);
+  clear();save();tab('today');
+};
+function clear(){['name','query',...N].forEach(i=>$(i).value='');$('g').value=100;$('results').textContent='';$('msg').textContent='';$('log').textContent='Add to log';editing=null;preview()}
+$('fav').onclick=()=>{const x=form();if(!x.n)return;S.favs=[x,...S.favs.filter(r=>r.n!==x.n)];save();$('msg').textContent='Saved to favorites.'};
+
+async function lookup(code){
+  $('msg').textContent='Looking up barcode…';
+  try{
+    const r=await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,brands,nutriments,serving_quantity`),d=await r.json();
+    if(!d.product){$('msg').textContent='Not found. Type it in from the label.';return}
+    const x=d.product,n=x.nutriments||{};
+    fill({n:[x.brands,x.product_name].filter(Boolean).join(' '),g:+x.serving_quantity||100,per:{k:n['energy-kcal_100g'],p:n.proteins_100g,c:n.carbohydrates_100g,f:n.fat_100g,fi:n.fiber_100g,su:n.sugars_100g}});
+    $('msg').textContent='Found it. Check the amount and any blanks.';
+  }catch(e){$('msg').textContent='Lookup failed. Try again.'}
+}
+async function usda(q){
+  const r=await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(S.key||'DEMO_KEY')}&query=${encodeURIComponent(q)}&pageSize=15`);
+  if(!r.ok)throw Error('error '+r.status);
+  return (await r.json()).foods.map(x=>{
+    const get=(...ids)=>{for(const id of ids){const n=x.foodNutrients.find(n=>n.nutrientId===id);if(n)return n.value}};
+    return{n:x.description+(x.brandOwner?', '+x.brandOwner:''),g:x.servingSizeUnit?.toLowerCase().startsWith('g')?x.servingSize:100,per:{k:get(1008,2047,2048),p:get(1003),c:get(1005),f:get(1004),fi:get(1079),su:get(2000,1063)}};
+  });
+}
+async function off(q){
+  const r=await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=product_name,brands,nutriments,serving_quantity`);
+  if(!r.ok)throw Error('error '+r.status);
+  return (await r.json()).products.map(x=>{const n=x.nutriments||{};return{n:[x.brands,x.product_name].filter(Boolean).join(' '),g:+x.serving_quantity||100,per:{k:n['energy-kcal_100g'],p:n.proteins_100g,c:n.carbohydrates_100g,f:n.fat_100g,fi:n.fiber_100g,su:n.sugars_100g}}});
+}
+async function search(){
+  const q=$('query').value.trim();if(!q)return;
+  if(/^\d{8,14}$/.test(q))return lookup(q);
+  $('msg').textContent='Searching…';$('results').textContent='';
+  const errors=[];
+  for(const[src,fn]of[['USDA',usda],['Open Food Facts',off]]){
+    try{
+      const foods=await fn(q);
+      if(!foods.length){errors.push(src+': no matches');continue}
+      $('msg').textContent='Results from '+src;
+      foods.forEach(food=>row($('results'),`${food.n} (${food.per.k??'?'} cal/100g)`,['Pick',()=>fill(food)]));
+      return;
+    }catch(e){errors.push(src+': '+e.message)}
+  }
+  $('msg').textContent='Search failed. '+errors.join('; ');
+}
+$('go').onclick=search;$('query').onkeydown=e=>{if(e.key==='Enter')search()};
+let cam;
+async function stop(){const c=cam;cam=null;$('scan').textContent='Scan barcode';if(c)try{await c.stop();c.clear()}catch(e){}}
+$('scan').onclick=async()=>{
+  if(cam)return stop();
+  try{cam=new Html5Qrcode('reader');$('scan').textContent='Stop scanning';
+    await cam.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:140}},code=>{if(cam){stop();lookup(code)}})}
+  catch(e){cam=null;$('scan').textContent='Scan barcode';$('msg').textContent='Camera unavailable. Allow access, or type the barcode.'}
+};
+
+$('prev').onclick=()=>{day=shift(day,-1);render()};
+$('next').onclick=()=>{if(day<today()){day=shift(day,1);render()}};
+const water=n=>{S.water[day]=Math.max(0,(S.water[day]||0)+n);save()};
+$('wp').onclick=()=>water(8);$('wm').onclick=()=>water(-8);
+$('copy').onclick=()=>{const a=S.days[shift(day,-1)]||[];if(a.length){(S.days[day]??=[]).push(...a.map(x=>({...x})));save()}};
+$('saveW').onclick=()=>{const w=+$('w').value;if(w>0){S.weights[today()]=w;$('w').value='';save()}};
+$('key').value=S.key;$('key').onchange=()=>{S.key=$('key').value.trim();save()};
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download='fuel-backup.json';a.click()};
+$('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.days)throw 0;if(confirm('Replace current data with this backup?')){S=d;norm();save();location.reload()}}catch(x){alert('That isn’t a Fuel log backup.')}};
+
+function render(){
+  const items=S.days[day]||[],t=sum(items),g=S.goals;
+  $('date').textContent=day===today()?'Today':day;
+  $('kcal').textContent=R(t.k);
+  $('left').textContent=g.k?`${R(Math.abs(g.k-t.k))} calories ${g.k>=t.k?'left':'over'}`:'calories eaten';
+  $('macros').textContent='';
+  ['p','c','f'].forEach((m,i)=>{el('div',`${L[i+1]} ${R(t[m])}g${g[m]?' of '+g[m]+'g':''}`,$('macros'));el('i','',el('div','',$('macros'),'bar')).style.width=(g[m]?Math.min(100,t[m]/g[m]*100):0)+'%'});
+  el('small',`Fiber ${R(t.fi)}g, sugar ${R(t.su)}g`,$('macros'));
+  $('water').textContent=`Water ${S.water[day]||0} oz`;
+  $('meals').textContent='';
+  MEALS.forEach(m=>{const a=items.filter(x=>(x.meal||'Snacks')===m);el('h2',`${m} · ${R(sum(a).k)} cal`,$('meals'));
+    a.forEach(x=>row($('meals'),`${x.n}, ${x.g}g, ${R(x.k)} cal`,['Edit',()=>edit(x)],['✕',()=>{items.splice(items.indexOf(x),1);save()}]));
+    el('button','+ Add to '+m.toLowerCase(),$('meals'),'q').onclick=()=>{clear();$('meal').value=m;tab('add')}});
+  for(const[id,list]of[['favs',S.favs],['recent',S.recent]]){$(id).textContent='';list.forEach(x=>row($(id),x.n,['Pick',()=>fill(x)],...(id==='favs'?[['✕',()=>{S.favs=S.favs.filter(r=>r!==x);save()}]]:[])));if(!list.length)el('small','Nothing yet.',$(id))}
+  const week=[...Array(7)].map((_,i)=>{const d=shift(today(),i-6);return[d,sum(S.days[d]||[]).k]}),max=Math.max(+g.k||0,...week.map(w=>w[1]),1);
+  $('week').textContent='';week.forEach(([d,k])=>{el('small',`${d.slice(5)}: ${R(k)} cal`,$('week'));el('i','',el('div','',$('week'),'bar')).style.width=k/max*100+'%'});
+  const ds=Object.keys(S.weights).sort(),v=ds.slice(-30).map(d=>S.weights[d]),lo=Math.min(...v),span=Math.max(...v)-lo||1;
+  $('chart').innerHTML=v.length>1?`<svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Weight trend"><polyline fill="none" stroke="var(--go)" stroke-width="3" points="${v.map((y,i)=>i*300/(v.length-1)+','+(95-(y-lo)/span*90)).join(' ')}"/></svg>`:'<small>Log two weigh-ins to see a trend.</small>';
+  $('weights').textContent='';ds.slice(-7).reverse().forEach(d=>row($('weights'),`${d}: ${S.weights[d]} lb`,['✕',()=>{delete S.weights[d];save()}]));
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+render();preview();tab('today');
+</script>
+</body>
+</html>
